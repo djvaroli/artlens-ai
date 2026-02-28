@@ -138,6 +138,68 @@ function MainApp() {
     });
   };
 
+  // Compute SHA-256 cache key from pipeline inputs
+  const computeCacheKey = async (file: File, title: string, artist: string, notes: string, mode: string): Promise<string> => {
+    const buf = await file.arrayBuffer();
+    const textBuf = new TextEncoder().encode(`${title}|${artist}|${notes}|${mode}`);
+    const combined = new Uint8Array(buf.byteLength + textBuf.byteLength);
+    combined.set(new Uint8Array(buf), 0);
+    combined.set(textBuf, buf.byteLength);
+    const hashBuf = await crypto.subtle.digest('SHA-256', combined);
+    return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  };
+
+  // Replay pipeline from cached results with staggered delays
+  const replayFromCache = async (hash: string) => {
+    addDebug('Cache HIT — replaying from cached results');
+
+    const metaRes = await fetch(`/api/cache/load/${hash}`);
+    if (!metaRes.ok) throw new Error('Failed to load cache');
+    const meta = await metaRes.json();
+
+    // Step 1: Research
+    setProgressStep('Step 1: Researching artwork...');
+    await new Promise(r => setTimeout(r, 2500));
+    setStepResearch(meta.research);
+    setResearchSources(meta.researchSources || []);
+    addDebug(`Step 1 (cached): Research loaded (${meta.research.length} chars)`);
+
+    // Step 2: Scene Scripts
+    setProgressStep('Step 2: Writing scene scripts...');
+    await new Promise(r => setTimeout(r, 2000));
+    setStepScenes(meta.scenes);
+    addDebug('Step 2 (cached): Scene scripts loaded');
+
+    // Step 3: Visual Prompts
+    setProgressStep('Step 3: Crafting visual prompts...');
+    await new Promise(r => setTimeout(r, 1500));
+    setStepPrompts(meta.prompts);
+    addDebug('Step 3 (cached): Visual prompts loaded');
+
+    // Step 4: Simulate clip generation
+    setProgressStep('Step 4: Generating video clips sequentially...');
+    const statusArr = ['Queued', 'Queued', 'Queued', 'Queued'];
+    setClipStatus([...statusArr]);
+
+    for (let i = 0; i < 4; i++) {
+      statusArr[i] = 'Generating...';
+      setClipStatus([...statusArr]);
+      setProgressStep(`Step 4: ${statusArr.map((s, j) => `Clip ${j + 1}: ${s}`).join(' | ')}`);
+      await new Promise(r => setTimeout(r, 1500 + Math.random() * 1000));
+      statusArr[i] = 'Done';
+      setClipStatus([...statusArr]);
+    }
+    addDebug('Step 4 (cached): All clips loaded');
+
+    // Step 5: Stitch
+    setProgressStep('Step 5: Stitching clips into final documentary...');
+    await new Promise(r => setTimeout(r, 1000));
+    setVideoUrl(`/api/cache/video/${hash}`);
+    setStepStitch(meta.stitchMessage || 'Done — cached video');
+    addDebug('Step 5 (cached): Video ready');
+    addDebug('Pipeline complete (from cache)');
+  };
+
   // Auto-identify artwork from uploaded image
   const identifyArtwork = async (file: File) => {
     setIsIdentifying(true);
@@ -329,6 +391,43 @@ Return ONLY valid JSON, no markdown fences:
     setDebugLog([]);
 
     try {
+      // Check cache (supports full hit, partial resume, and miss)
+      const cacheHash = await computeCacheKey(image, artworkTitle, artworkArtist, additionalNotes, narrationMode);
+      addDebug(`Cache key: ${cacheHash.slice(0, 16)}...`);
+
+      let cached: any = null;
+      try {
+        const cacheCheckRes = await fetch(`/api/cache/check/${cacheHash}`);
+        const { exists, complete } = await cacheCheckRes.json();
+        if (exists) {
+          const loadRes = await fetch(`/api/cache/load/${cacheHash}`);
+          cached = await loadRes.json();
+          if (complete || cached.complete) {
+            await replayFromCache(cacheHash);
+            return;
+          }
+          addDebug('Partial cache found — resuming from last checkpoint');
+        }
+      } catch {
+        addDebug('Cache check failed — running full pipeline');
+      }
+
+      if (!cached) addDebug('Cache MISS — running full pipeline');
+
+      // Helper: incrementally save accumulated meta to cache
+      const saveMeta = async (updates: Record<string, any>) => {
+        cached = { ...(cached || {}), ...updates, inputs: { title: artworkTitle, artist: artworkArtist, notes: additionalNotes, mode: narrationMode } };
+        try {
+          await fetch('/api/cache/save-meta', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hash: cacheHash, meta: cached }),
+          });
+        } catch (e: any) {
+          addDebug(`Cache save failed (non-fatal): ${e.message}`);
+        }
+      };
+
       const apiKey = process.env.API_KEY || process.env.GEMINI_API_KEY || '';
       const ai = new GoogleGenAI({ apiKey });
       const textModel = 'gemini-3-flash-preview';
@@ -339,22 +438,34 @@ Return ONLY valid JSON, no markdown fences:
       addDebug(`API key present: ${!!apiKey} (${apiKey.slice(0, 8)}...)`);
       addDebug(`Artwork: "${artworkTitle}" by ${artworkArtist} | Narration: ${narrationMode}`);
 
-      // Step 1: Research artwork via Google Search grounding
+      // ============ STEP 1: Research ============
       setProgressStep('Step 1: Researching artwork...');
-      addDebug('Step 1: Researching artwork via Google Search grounding...');
-      const tResearch = performance.now();
+      let researchText: string;
+      let researchDossier: any = null;
+      let sources: Array<{ title: string; url: string }>;
 
-      // Encode image for research (gives Gemini visual context alongside search)
-      const researchImageBase64 = await fileToBase64(image);
-      addDebug(`Step 1: Image encoded for research — ${(researchImageBase64.length / 1024).toFixed(0)}KB`);
+      if (cached?.research) {
+        await new Promise(r => setTimeout(r, 1500));
+        researchText = cached.research;
+        sources = cached.researchSources || [];
+        try {
+          researchDossier = JSON.parse(researchText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
+        } catch {}
+        addDebug('Step 1 (cached): Research loaded');
+      } else {
+        addDebug('Step 1: Researching artwork via Google Search grounding...');
+        const tResearch = performance.now();
 
-      const researchRes = await ai.models.generateContent({
-        model: textModel,
-        contents: [{
-          role: 'user',
-          parts: [
-            { inlineData: { mimeType: image.type, data: researchImageBase64 } },
-            { text: `You are an expert art historian and investigative research agent embedded inside a generative film engine.
+        const researchImageBase64 = await fileToBase64(image);
+        addDebug(`Step 1: Image encoded for research — ${(researchImageBase64.length / 1024).toFixed(0)}KB`);
+
+        const researchRes = await ai.models.generateContent({
+          model: textModel,
+          contents: [{
+            role: 'user',
+            parts: [
+              { inlineData: { mimeType: image.type, data: researchImageBase64 } },
+              { text: `You are an expert art historian and investigative research agent embedded inside a generative film engine.
 
 This artwork has been identified as "${artworkTitle}" by ${artworkArtist}. Use the uploaded image to inform your visual analysis alongside internet research.
 
@@ -430,67 +541,75 @@ CINEMATIC HOOK REQUIREMENT:
 Extract 4-5 hooks that could anchor a powerful 32-second documentary micro-film (4 scenes, 8 seconds each). Each hook must emphasize one of: tension, transformation, conflict, revelation, irony, or emotional vulnerability. Hooks must be rooted in verified research only.
 
 FINAL OUTPUT: Emotionally engaging but academically grounded. Specific details, not generic art summaries. No speculation without source basis. No fictional embellishment.` }
-          ]
-        }],
-        config: {
-          tools: [{ googleSearch: {} }]
+            ]
+          }],
+          config: {
+            tools: [{ googleSearch: {} }]
+          }
+        });
+
+        researchText = researchRes.text || '';
+        addDebug(`Step 1: Research done in ${((performance.now() - tResearch) / 1000).toFixed(1)}s (${researchText.length} chars)`);
+
+        try {
+          const cleanedResearch = researchText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+          researchDossier = JSON.parse(cleanedResearch);
+          addDebug(`Step 1: Structured dossier parsed successfully — ${researchDossier.cinematic_hooks_for_documentary?.length || 0} hooks, ${researchDossier.direct_primary_source_quotes?.length || 0} quotes`);
+        } catch {
+          addDebug('Step 1: JSON parse failed — falling back to prose research (pipeline continues)');
         }
-      });
 
-      const researchText = researchRes.text || '';
-      addDebug(`Step 1: Research done in ${((performance.now() - tResearch) / 1000).toFixed(1)}s (${researchText.length} chars)`);
+        const groundingChunks = (researchRes as any).candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+        sources = groundingChunks
+          .filter((c: any) => c.web)
+          .map((c: any) => ({ title: c.web?.title || 'Source', url: c.web?.uri || '' }));
+        addDebug(`Step 1: ${sources.length} grounding sources found`);
+        sources.forEach((s: any, i: number) => addDebug(`  Source ${i + 1}: ${s.title} — ${s.url}`));
 
-      // Try to parse structured dossier JSON, fall back to prose
-      let researchDossier: any = null;
-      try {
-        const cleanedResearch = researchText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
-        researchDossier = JSON.parse(cleanedResearch);
-        addDebug(`Step 1: Structured dossier parsed successfully — ${researchDossier.cinematic_hooks_for_documentary?.length || 0} hooks, ${researchDossier.direct_primary_source_quotes?.length || 0} quotes`);
-      } catch {
-        addDebug('Step 1: JSON parse failed — falling back to prose research (pipeline continues)');
+        await saveMeta({ research: researchText, researchSources: sources });
       }
-
-      // Extract grounding sources
-      const groundingChunks = (researchRes as any).candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-      const sources = groundingChunks
-        .filter((c: any) => c.web)
-        .map((c: any) => ({ title: c.web?.title || 'Source', url: c.web?.uri || '' }));
-      addDebug(`Step 1: ${sources.length} grounding sources found`);
-      sources.forEach((s: any, i: number) => addDebug(`  Source ${i + 1}: ${s.title} — ${s.url}`));
-
       setResearchSources(sources);
       setStepResearch(researchText);
 
-      // Step 2: Generate 4 scene scripts
+      // ============ STEP 2: Scene Scripts ============
       setProgressStep('Step 2: Writing scene scripts...');
-      addDebug(`Step 2: Generating 4 scene scripts (mode: ${narrationMode})...`);
-      const t1 = performance.now();
+      let scenesText: string;
+      let scenes: Array<{ scene: number; title: string; visual: string; narration: string }>;
 
-      const scenePersona = narrationMode === 'artist'
-        ? `The narrator is a museum guide who deeply channels the spirit and emotional world of the original artist. They speak as though they lived through the creation of this work — slipping into first person at times, conveying the artist's passion, pain, obsessions, and creative philosophy.
+      if (cached?.scenes) {
+        await new Promise(r => setTimeout(r, 1500));
+        scenesText = cached.scenes;
+        const cleaned = scenesText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+        scenes = JSON.parse(cleaned);
+        addDebug('Step 2 (cached): Scene scripts loaded');
+      } else {
+        addDebug(`Step 2: Generating 4 scene scripts (mode: ${narrationMode})...`);
+        const t1 = performance.now();
+
+        const scenePersona = narrationMode === 'artist'
+          ? `The narrator is a museum guide who deeply channels the spirit and emotional world of the original artist. They speak as though they lived through the creation of this work — slipping into first person at times, conveying the artist's passion, pain, obsessions, and creative philosophy.
 
 The guide physically resembles the original artist — their build, facial features, hairstyle, clothing, and overall look evoke the artist's actual appearance from the period when this work was created. Their mannerisms, gestures, posture, and body language mirror the artist's known personality and temperament. They ARE the artist in spirit and appearance, without ever being named.
 
 The guide doesn't just explain the art — they make the viewer FEEL what the artist felt. Their language mirrors the artist's known personality: if the artist was fiery and confrontational, the guide is bold and provocative. If the artist was melancholic and introspective, the guide speaks softly with quiet intensity. If the artist was joyful and exuberant, the guide radiates warmth and wonder.
 
 The narration should be emotionally raw and authentic — like the artist's own soul speaking through the guide. Use the artist's known vocabulary, cadence, and worldview to inform the dialogue.`
-        : `The narrator is a knowledgeable and engaging museum guide — an art historian who brings deep expertise with genuine warmth. They are informative yet accessible, weaving scholarly insight with storytelling that draws viewers in.
+          : `The narrator is a knowledgeable and engaging museum guide — an art historian who brings deep expertise with genuine warmth. They are informative yet accessible, weaving scholarly insight with storytelling that draws viewers in.
 
 The guide speaks with authority but not detachment. They share fascinating details, historical context, and expert analysis while maintaining an approachable, conversational tone.`;
 
-      // Build research context — use structured dossier if available, otherwise prose
-      let researchContext: string;
-      if (researchDossier) {
-        const hooks = (researchDossier.cinematic_hooks_for_documentary || [])
-          .map((h: any) => `- [${h.hook_type}] ${h.description}`).join('\n');
-        const quotes = (researchDossier.direct_primary_source_quotes || [])
-          .map((q: any) => `- "${q.quote}" — ${q.source}`).join('\n');
-        const psych = researchDossier.artist_psychological_context || {};
-        const symbolism = (researchDossier.symbolism_and_visual_analysis || [])
-          .map((s: any) => `- ${s.visual_element}: ${s.scholarly_interpretation}`).join('\n');
-        const facts = (researchDossier.lesser_known_or_high_impact_facts || []).join('\n- ');
+        let researchContext: string;
+        if (researchDossier) {
+          const hooks = (researchDossier.cinematic_hooks_for_documentary || [])
+            .map((h: any) => `- [${h.hook_type}] ${h.description}`).join('\n');
+          const quotes = (researchDossier.direct_primary_source_quotes || [])
+            .map((q: any) => `- "${q.quote}" — ${q.source}`).join('\n');
+          const psych = researchDossier.artist_psychological_context || {};
+          const symbolism = (researchDossier.symbolism_and_visual_analysis || [])
+            .map((s: any) => `- ${s.visual_element}: ${s.scholarly_interpretation}`).join('\n');
+          const facts = (researchDossier.lesser_known_or_high_impact_facts || []).join('\n- ');
 
-        researchContext = `RESEARCH DOSSIER:
+          researchContext = `RESEARCH DOSSIER:
 
 OVERVIEW: ${researchDossier.historical_overview?.concise_summary || ''}
 CREATION CONTEXT: ${researchDossier.historical_overview?.creation_period_context || ''}
@@ -510,13 +629,13 @@ ${hooks || 'None'}
 
 PRIMARY SOURCE QUOTES (weave these into narration where appropriate):
 ${quotes || 'None'}`;
-      } else {
-        researchContext = `RESEARCH (prose):\n${researchText}`;
-      }
+        } else {
+          researchContext = `RESEARCH (prose):\n${researchText}`;
+        }
 
-      const scenesRes = await ai.models.generateContent({
-        model: textModel,
-        contents: `You are writing a 4-part video documentary script about an artwork. Each part will be a separate 8-second video clip (~32 seconds total).
+        const scenesRes = await ai.models.generateContent({
+          model: textModel,
+          contents: `You are writing a 4-part video documentary script about an artwork. Each part will be a separate 8-second video clip (~32 seconds total).
 
 ${scenePersona}
 
@@ -565,28 +684,35 @@ Scene 4 (Closing Reflection): The guide delivers final thoughts, then closes wit
 The artwork title is "${artworkTitle}" and the artist is "${artworkArtist}".
 
 Each scene's narration should be speakable in ~8 seconds (roughly 20-25 words). Use the cinematic hooks and primary source quotes from the research to anchor the narration.`
-      });
-      const scenesText = scenesRes.text || '';
-      addDebug(`Step 2: Done in ${((performance.now() - t1) / 1000).toFixed(1)}s (${scenesText.length} chars)`);
+        });
+        scenesText = scenesRes.text || '';
+        addDebug(`Step 2: Done in ${((performance.now() - t1) / 1000).toFixed(1)}s (${scenesText.length} chars)`);
+
+        try {
+          const cleaned = scenesText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+          scenes = JSON.parse(cleaned);
+        } catch (parseErr) {
+          addDebug(`Step 2: JSON parse FAILED. Raw output: ${scenesText.slice(0, 300)}`);
+          throw new Error(`Failed to parse scene JSON from Gemini. Raw output:\n${scenesText}`);
+        }
+        addDebug(`Step 2: Parsed ${scenes.length} scenes: ${scenes.map(s => s.title).join(', ')}`);
+
+        await saveMeta({ scenes: scenesText });
+      }
       setStepScenes(scenesText);
 
-      // Parse scenes JSON
-      let scenes: Array<{ scene: number; title: string; visual: string; narration: string }>;
-      try {
-        const cleaned = scenesText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
-        scenes = JSON.parse(cleaned);
-      } catch (parseErr) {
-        addDebug(`Step 2: JSON parse FAILED. Raw output: ${scenesText.slice(0, 300)}`);
-        throw new Error(`Failed to parse scene JSON from Gemini. Raw output:\n${scenesText}`);
-      }
-      addDebug(`Step 2: Parsed ${scenes.length} scenes: ${scenes.map(s => s.title).join(', ')}`);
+      // ============ STEP 2b: Character Sheet ============
+      let characterSheet = { physical_appearance: '', clothing: '', demeanor: '', voice: '' };
 
-      // Step 2b: Generate character sheet (physical + voice description for guide)
-      addDebug('Step 2b: Generating character sheet for guide...');
-      const tChar = performance.now();
+      if (cached?.characterSheet) {
+        characterSheet = cached.characterSheet;
+        addDebug('Step 2b (cached): Character sheet loaded');
+      } else {
+        addDebug('Step 2b: Generating character sheet for guide...');
+        const tChar = performance.now();
 
-      const characterSheetPrompt = narrationMode === 'artist'
-        ? `You are creating a detailed character sheet for a museum guide who will appear in a video documentary about "${artworkTitle}" by ${artworkArtist}.
+        const characterSheetPrompt = narrationMode === 'artist'
+          ? `You are creating a detailed character sheet for a museum guide who will appear in a video documentary about "${artworkTitle}" by ${artworkArtist}.
 
 The guide must physically resemble the original artist as they looked during the period when this artwork was created. Based on your knowledge of the artist:
 
@@ -609,7 +735,7 @@ Return ONLY valid JSON, no markdown fences:
   "demeanor": "Posture, gestures, energy",
   "voice": "Vocal quality, pace, pitch, accent, emotional register"
 }`
-        : `You are creating a character sheet for a professional museum docent who will narrate a video documentary about "${artworkTitle}" by ${artworkArtist}.
+          : `You are creating a character sheet for a professional museum docent who will narrate a video documentary about "${artworkTitle}" by ${artworkArtist}.
 
 Describe the guide:
 1. PHYSICAL: A polished, approachable museum professional. Pick specific details: age range, build, hair, attire
@@ -625,23 +751,26 @@ Return ONLY valid JSON, no markdown fences:
   "voice": "Vocal quality, pace, pitch, accent, emotional register"
 }`;
 
-      const charRes = await ai.models.generateContent({
-        model: textModel,
-        contents: characterSheetPrompt,
-      });
-      const charText = charRes.text || '';
+        const charRes = await ai.models.generateContent({
+          model: textModel,
+          contents: characterSheetPrompt,
+        });
+        const charText = charRes.text || '';
 
-      let characterSheet = { physical_appearance: '', clothing: '', demeanor: '', voice: '' };
-      try {
-        const cleanedChar = charText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
-        characterSheet = JSON.parse(cleanedChar);
-        addDebug(`Step 2b: Character sheet generated in ${((performance.now() - tChar) / 1000).toFixed(1)}s`);
-        addDebug(`Step 2b: Physical: ${characterSheet.physical_appearance.slice(0, 100)}...`);
-        addDebug(`Step 2b: Voice: ${characterSheet.voice}`);
-      } catch {
-        addDebug('Step 2b: Character sheet JSON parse failed — using generic description');
+        try {
+          const cleanedChar = charText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+          characterSheet = JSON.parse(cleanedChar);
+          addDebug(`Step 2b: Character sheet generated in ${((performance.now() - tChar) / 1000).toFixed(1)}s`);
+          addDebug(`Step 2b: Physical: ${characterSheet.physical_appearance.slice(0, 100)}...`);
+          addDebug(`Step 2b: Voice: ${characterSheet.voice}`);
+        } catch {
+          addDebug('Step 2b: Character sheet JSON parse failed — using generic description');
+        }
+
+        await saveMeta({ characterSheet });
       }
 
+      // Derive guide description from character sheet (whether cached or live)
       const guideVisualDescription = characterSheet.physical_appearance
         ? `EXACT GUIDE APPEARANCE (use this description verbatim in every scene — do NOT vary or reinterpret):
 Physical: ${characterSheet.physical_appearance}
@@ -655,16 +784,23 @@ Demeanor: ${characterSheet.demeanor}`
         ? `VOICE (must remain consistent across ALL scenes): ${characterSheet.voice}`
         : '';
 
-      // Step 3: Generate video prompts for each scene + policy review
+      // ============ STEP 3: Visual Prompts ============
       setProgressStep('Step 3: Crafting visual prompts...');
-      addDebug('Step 3: Generating visual prompts + policy review for each scene...');
-      const t2 = performance.now();
+      let promptResults: string[];
 
-      const promptResults = await Promise.all(
-        scenes.map(async (scene, sceneIndex) => {
-          const promptRes = await ai.models.generateContent({
-            model: textModel,
-            contents: `Convert this scene description into a video generation prompt. The video is 8 seconds long. This is scene ${sceneIndex + 1} of 4 in a continuous documentary — visual consistency is critical.
+      if (cached?.promptsArray) {
+        await new Promise(r => setTimeout(r, 1500));
+        promptResults = cached.promptsArray;
+        addDebug('Step 3 (cached): Visual prompts loaded');
+      } else {
+        addDebug('Step 3: Generating visual prompts + policy review for each scene...');
+        const t2 = performance.now();
+
+        promptResults = await Promise.all(
+          scenes.map(async (scene, sceneIndex) => {
+            const promptRes = await ai.models.generateContent({
+              model: textModel,
+              contents: `Convert this scene description into a video generation prompt. The video is 8 seconds long. This is scene ${sceneIndex + 1} of 4 in a continuous documentary — visual consistency is critical.
 
 MOST IMPORTANT RULES (put these FIRST in the output prompt):
 - The video begins at FULL BRIGHTNESS from the very first frame. NO fade-in.
@@ -697,29 +833,44 @@ SAFETY RULES:
 - Do NOT request depiction of any specific real individual
 
 Return ONLY the final, policy-safe video generation prompt. Begin the prompt with the brightness/fade rules.`
-          });
-          return promptRes.text || '';
-        })
-      );
-      addDebug(`Step 3: Done in ${((performance.now() - t2) / 1000).toFixed(1)}s — ${promptResults.length} prompts generated`);
-      promptResults.forEach((p, i) => addDebug(`Step 3: Scene ${i + 1} prompt: ${p.slice(0, 120)}...`));
+            });
+            return promptRes.text || '';
+          })
+        );
+        addDebug(`Step 3: Done in ${((performance.now() - t2) / 1000).toFixed(1)}s — ${promptResults.length} prompts generated`);
+        promptResults.forEach((p, i) => addDebug(`Step 3: Scene ${i + 1} prompt: ${p.slice(0, 120)}...`));
+
+        await saveMeta({ promptsArray: promptResults, prompts: promptResults.map((p, i) => `--- Scene ${i + 1} ---\n${p}`).join('\n\n') });
+      }
       setStepPrompts(promptResults.map((p, i) => `--- Scene ${i + 1} ---\n${p}`).join('\n\n'));
 
-      // Step 4: Generate video clips sequentially (last frame → next seed)
+      // ============ STEP 4: Video Clips (with per-clip caching) ============
       setProgressStep('Step 4: Generating video clips sequentially...');
       const t3 = performance.now();
 
       const base64Image = await fileToBase64(image);
       addDebug(`Step 4: Seed image encoded — ${(base64Image.length / 1024).toFixed(0)}KB base64, type: ${image.type}`);
 
-      const statusArr = scenes.map(() => 'Queued');
+      const cachedClips: number[] = cached?.clipsReady || [];
+      const statusArr: string[] = promptResults.map((_, i) => cachedClips.includes(i) ? 'Done' : 'Queued');
       setClipStatus([...statusArr]);
 
-      const clipBase64s: string[] = [];
-      let currentSeedImage = base64Image;
-      let currentSeedMimeType = image.type;
+      const clipBase64s: (string | null)[] = [];
+      let currentSeedImage = cachedClips.length > 0 && cached?.lastFrame
+        ? cached.lastFrame.base64
+        : base64Image;
+      let currentSeedMimeType = cachedClips.length > 0 && cached?.lastFrame
+        ? cached.lastFrame.mimeType
+        : image.type;
 
       for (let i = 0; i < promptResults.length; i++) {
+        // Skip cached clips
+        if (cachedClips.includes(i)) {
+          clipBase64s.push(null); // server will load from cache
+          addDebug(`Step 4: Clip ${i + 1} loaded from cache`);
+          continue;
+        }
+
         addDebug(`Step 4: Starting clip ${i + 1}/${promptResults.length} (seed: ${(currentSeedImage.length / 1024).toFixed(0)}KB ${currentSeedMimeType})`);
         const result = await generateClip(
           ai, videoModel, promptResults[i], currentSeedImage, currentSeedMimeType, apiKey, i,
@@ -731,6 +882,18 @@ Return ONLY the final, policy-safe video generation prompt. Begin the prompt wit
         );
         clipBase64s.push(result.base64);
 
+        // Save clip to cache immediately
+        try {
+          await fetch('/api/cache/save-clip', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hash: cacheHash, index: i, base64: result.base64 }),
+          });
+          addDebug(`Step 4: Clip ${i + 1} saved to cache`);
+        } catch (e: any) {
+          addDebug(`Step 4: Clip ${i + 1} cache save failed (non-fatal): ${e.message}`);
+        }
+
         // Extract last frame for the next clip's seed (skip for the last clip)
         if (i < promptResults.length - 1) {
           addDebug(`Step 4: Extracting last frame from clip ${i + 1} for next seed...`);
@@ -740,12 +903,16 @@ Return ONLY the final, policy-safe video generation prompt. Begin the prompt wit
           currentSeedImage = frame.base64;
           currentSeedMimeType = frame.mimeType;
           addDebug(`Step 4: Last frame extracted — ${(frame.base64.length / 1024).toFixed(0)}KB ${frame.mimeType}`);
+
+          // Save lastFrame + clipsReady progress
+          const doneClips = [...cachedClips, ...clipBase64s.map((_, idx) => idx).filter(idx => !cachedClips.includes(idx) && clipBase64s[idx] !== null)];
+          await saveMeta({ clipsReady: doneClips, lastFrame: { base64: frame.base64, mimeType: frame.mimeType } });
         }
       }
 
       addDebug(`Step 4: All ${clipBase64s.length} clips done in ${((performance.now() - t3) / 1000).toFixed(1)}s`);
 
-      // Step 5: Stitch via server
+      // ============ STEP 5: Stitch ============
       setProgressStep('Step 5: Stitching clips into final documentary...');
       addDebug('Step 5: Sending clips to /api/stitch...');
       setStepStitch('Sending clips to stitch server...');
@@ -754,7 +921,7 @@ Return ONLY the final, policy-safe video generation prompt. Begin the prompt wit
       const stitchRes = await fetch('/api/stitch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clips: clipBase64s }),
+        body: JSON.stringify({ clips: clipBase64s, cacheHash }),
       });
 
       if (!stitchRes.ok) {
@@ -773,6 +940,15 @@ Return ONLY the final, policy-safe video generation prompt. Begin the prompt wit
       const finalBlob = new Blob([bytes], { type: 'video/mp4' });
       const finalUrl = URL.createObjectURL(finalBlob);
       setVideoUrl(finalUrl);
+
+      // Mark cache as complete
+      await saveMeta({
+        clipsReady: promptResults.map((_, i) => i),
+        stitchMessage: `Done — ${(size / (1024 * 1024)).toFixed(1)}MB final video`,
+        complete: true,
+        createdAt: new Date().toISOString(),
+      });
+      addDebug('Cache saved (complete) — next run will replay instantly');
 
       const totalTime = ((performance.now() - pipelineStart) / 1000).toFixed(1);
       addDebug(`Pipeline complete! Total time: ${totalTime}s`);

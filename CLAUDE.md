@@ -31,11 +31,12 @@ App runs at http://localhost:3000, stitch server at http://localhost:3001.
 
 The pipeline runs client-side in `handleGenerate()`:
 
-1. **Artwork Research** — Gemini Flash + Google Search grounding, multimodal (image + text). Returns structured JSON dossier with cinematic hooks, primary source quotes, symbolism analysis, and verified facts.
-2. **Scene Scripts** — Gemini Flash generates 4 scene JSON objects (Introduction → Technical Detail → Emotional Context → Closing Reflection). Uses structured dossier for context. Prompt varies by `narrationMode`.
-3. **Visual Prompts** — Each scene is converted to a Veo-ready prompt with policy review (safety filter). Prompts enforce: static camera, artwork always visible/centered, no fades/transitions.
-4. **Video Generation (sequential)** — Clips generated one at a time via Veo. Each clip uses the last frame of the previous clip as its seed image (extracted client-side via `<video>` + `<canvas>`). First clip uses the user's uploaded image.
-5. **Stitching** — All clip blobs sent as base64 JSON to `POST /api/stitch`. Server writes temp files, runs `ffmpeg -f concat -safe 0 -c copy`, returns stitched MP4.
+1. **Artwork Research** — Gemini Flash + Google Search grounding, multimodal (image + text). Returns structured JSON dossier with cinematic hooks, primary source quotes, symbolism analysis, and verified facts. Falls back to prose if JSON parse fails.
+2. **Scene Scripts** — Gemini Flash generates 4 scene JSON objects (Introduction → Technical Detail → Emotional Context → Closing Reflection). Uses structured dossier hooks/quotes if available. Composition lock enforced: artwork centered, guide moves freely, static camera. Scene 1 opens with title+artist, Scene 4 closes with exit phrase.
+3. **Character Sheet** — Gemini Flash generates detailed physical description of guide (physical appearance, clothing, demeanor, voice) based on artist's actual look. No real names. Reused verbatim in all Veo prompts for consistency.
+4. **Visual Prompts** — Each scene is converted to a Veo-ready prompt using the character sheet. Anti-fade rules at top (full brightness first-to-last frame). Composition: artwork centered 40-50%, guide moves naturally, static camera.
+5. **Video Generation (sequential)** — 4 clips generated one at a time via Veo. Each clip uses the last frame of the previous clip as its seed image (extracted client-side via `<video>` + `<canvas>`). First clip uses the user's uploaded image.
+6. **Stitching** — All clip blobs sent as base64 JSON to `POST /api/stitch`. Server writes temp files, runs `ffmpeg -f concat -safe 0 -c copy`, returns stitched MP4.
 
 ## Key Models
 
