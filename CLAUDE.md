@@ -1,4 +1,4 @@
-# Artisan Lens — Developer Reference
+# ArtLens AI — Developer Reference
 
 Developer context for AI-assisted development with Claude Code.
 

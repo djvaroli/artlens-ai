@@ -60,7 +60,8 @@ export default function App() {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-[#f5f5f0] p-6">
         <div className="max-w-md w-full bg-white p-10 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] text-center">
-          <h1 className="text-4xl font-serif mb-4 text-[#2c2c2a]">Artisan Lens</h1>
+          <img src="/assets/artlens-ai-logo.jpg" alt="ArtLens AI" className="w-16 h-16 mx-auto mb-4 rounded-xl" />
+          <h1 className="text-4xl font-serif mb-4 text-[#2c2c2a]">ArtLens AI</h1>
           <p className="mb-8 text-stone-500 font-light leading-relaxed">
             To generate immersive video documentaries, please connect your Google Cloud project.
           </p>
@@ -468,6 +469,8 @@ FINAL OUTPUT: Emotionally engaging but academically grounded. Specific details, 
       const scenePersona = narrationMode === 'artist'
         ? `The narrator is a museum guide who deeply channels the spirit and emotional world of the original artist. They speak as though they lived through the creation of this work — slipping into first person at times, conveying the artist's passion, pain, obsessions, and creative philosophy.
 
+The guide physically resembles the original artist — their build, facial features, hairstyle, clothing, and overall look evoke the artist's actual appearance from the period when this work was created. Their mannerisms, gestures, posture, and body language mirror the artist's known personality and temperament. They ARE the artist in spirit and appearance, without ever being named.
+
 The guide doesn't just explain the art — they make the viewer FEEL what the artist felt. Their language mirrors the artist's known personality: if the artist was fiery and confrontational, the guide is bold and provocative. If the artist was melancholic and introspective, the guide speaks softly with quiet intensity. If the artist was joyful and exuberant, the guide radiates warmth and wonder.
 
 The narration should be emotionally raw and authentic — like the artist's own soul speaking through the guide. Use the artist's known vocabulary, cadence, and worldview to inform the dialogue.`
@@ -524,33 +527,42 @@ Generate exactly 4 scenes following this dramatic arc. Return ONLY valid JSON, n
   {
     "scene": 1,
     "title": "Introduction",
-    "visual": "Detailed visual description of what happens in this 8-second clip",
+    "visual": "Description of the guide's gestures, expressions, and body language ONLY",
     "narration": "Exact words the museum guide speaks during this clip"
   },
   {
     "scene": 2,
     "title": "Technical Detail",
-    "visual": "Detailed visual description of what happens in this 8-second clip",
+    "visual": "Description of the guide's gestures, expressions, and body language ONLY",
     "narration": "Exact words the museum guide speaks during this clip"
   },
   {
     "scene": 3,
     "title": "Emotional Context",
-    "visual": "Detailed visual description of what happens in this 8-second clip",
+    "visual": "Description of the guide's gestures, expressions, and body language ONLY",
     "narration": "Exact words the museum guide speaks during this clip"
   },
   {
     "scene": 4,
     "title": "Closing Reflection",
-    "visual": "Detailed visual description of what happens in this 8-second clip",
+    "visual": "Description of the guide's gestures, expressions, and body language ONLY",
     "narration": "Exact words the museum guide speaks during this clip"
   }
 ]
 
-Scene 1 (Introduction): The guide introduces the artwork and sets the emotional tone. Draw the viewer in immediately.
-Scene 2 (Technical Detail): The guide examines brushwork, composition, technique — what makes this piece remarkable to the trained eye.
+COMPOSITION LOCK (applies to ALL scenes — do NOT override):
+- The artwork is ALWAYS centered in frame, taking up roughly 40-50% of the image
+- The guide moves naturally around the artwork — they may stand to either side, step forward to address the viewer, gesture toward details, or walk slowly past the painting. They should NOT stand frozen in one spot.
+- The guide may briefly pass in front of the artwork, but should spend most of each clip positioned to the side so the artwork remains clearly visible
+- Fixed medium-wide shot — STATIC camera, no movement, no zooms, no pans, no angle changes across any scene
+- The "visual" field must ONLY describe the guide's gestures, movement, facial expressions, posture, and emotional energy — NEVER describe camera angles, framing, transitions, or the artwork moving
+
+Scene 1 (Introduction): The guide MUST open by stating the artwork's title and artist name (e.g. "This is [Title], by [Artist].") then sets the emotional tone and draws the viewer in.
+Scene 2 (Technical Detail): The guide examines brushwork, composition, technique — what makes this piece remarkable to the trained eye. The guide may gesture toward specific areas of the artwork.
 Scene 3 (Emotional Context): The story behind the piece — the artist's state of mind, historical tensions, hidden meanings. This is the emotional core.
-Scene 4 (Closing Reflection): The guide delivers final thoughts, steps back. Leave the viewer with a lasting emotional impression.
+Scene 4 (Closing Reflection): The guide delivers final thoughts, then closes with a concise exit phrase that wraps up the entire presentation (e.g. "And that is the story of [Title]." or a reflective sign-off). The closing line should feel like a natural ending.
+
+The artwork title is "${artworkTitle}" and the artist is "${artworkArtist}".
 
 Each scene's narration should be speakable in ~8 seconds (roughly 20-25 words). Use the cinematic hooks and primary source quotes from the research to anchor the narration.`
       });
@@ -569,41 +581,122 @@ Each scene's narration should be speakable in ~8 seconds (roughly 20-25 words). 
       }
       addDebug(`Step 2: Parsed ${scenes.length} scenes: ${scenes.map(s => s.title).join(', ')}`);
 
+      // Step 2b: Generate character sheet (physical + voice description for guide)
+      addDebug('Step 2b: Generating character sheet for guide...');
+      const tChar = performance.now();
+
+      const characterSheetPrompt = narrationMode === 'artist'
+        ? `You are creating a detailed character sheet for a museum guide who will appear in a video documentary about "${artworkTitle}" by ${artworkArtist}.
+
+The guide must physically resemble the original artist as they looked during the period when this artwork was created. Based on your knowledge of the artist:
+
+Describe the guide's appearance in specific, concrete detail:
+1. PHYSICAL: Age (approximate), height/build, skin tone, facial features, facial hair, hairstyle and hair color
+2. CLOTHING: Exact outfit that matches what the artist was known to wear or that evokes their era and personal style
+3. DEMEANOR: Characteristic posture, how they hold themselves, typical gestures, energy level
+4. VOICE: Pitch (high/low), pace (fast/slow/measured), accent or speech pattern, emotional quality, vocal texture (gravelly, smooth, warm, sharp, etc.)
+
+CRITICAL RULES:
+- Do NOT use the artist's real name anywhere in the description
+- Describe only physical characteristics — never say "looks like [name]" or "resembles [name]"
+- Be extremely specific: not "dark hair" but "close-cropped black hair with a slight fade on the sides"
+- The description must work as a standalone character reference with no external knowledge needed
+
+Return ONLY valid JSON, no markdown fences:
+{
+  "physical_appearance": "Full physical description in one detailed paragraph",
+  "clothing": "Exact outfit description",
+  "demeanor": "Posture, gestures, energy",
+  "voice": "Vocal quality, pace, pitch, accent, emotional register"
+}`
+        : `You are creating a character sheet for a professional museum docent who will narrate a video documentary about "${artworkTitle}" by ${artworkArtist}.
+
+Describe the guide:
+1. PHYSICAL: A polished, approachable museum professional. Pick specific details: age range, build, hair, attire
+2. CLOTHING: Smart professional museum attire — be specific about colors and style
+3. DEMEANOR: Measured, warm, scholarly. Specific gesture style
+4. VOICE: Authoritative but warm. Specific vocal qualities
+
+Return ONLY valid JSON, no markdown fences:
+{
+  "physical_appearance": "Full physical description in one detailed paragraph",
+  "clothing": "Exact outfit description",
+  "demeanor": "Posture, gestures, energy",
+  "voice": "Vocal quality, pace, pitch, accent, emotional register"
+}`;
+
+      const charRes = await ai.models.generateContent({
+        model: textModel,
+        contents: characterSheetPrompt,
+      });
+      const charText = charRes.text || '';
+
+      let characterSheet = { physical_appearance: '', clothing: '', demeanor: '', voice: '' };
+      try {
+        const cleanedChar = charText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+        characterSheet = JSON.parse(cleanedChar);
+        addDebug(`Step 2b: Character sheet generated in ${((performance.now() - tChar) / 1000).toFixed(1)}s`);
+        addDebug(`Step 2b: Physical: ${characterSheet.physical_appearance.slice(0, 100)}...`);
+        addDebug(`Step 2b: Voice: ${characterSheet.voice}`);
+      } catch {
+        addDebug('Step 2b: Character sheet JSON parse failed — using generic description');
+      }
+
+      const guideVisualDescription = characterSheet.physical_appearance
+        ? `EXACT GUIDE APPEARANCE (use this description verbatim in every scene — do NOT vary or reinterpret):
+Physical: ${characterSheet.physical_appearance}
+Clothing: ${characterSheet.clothing}
+Demeanor: ${characterSheet.demeanor}`
+        : narrationMode === 'artist'
+          ? `The guide's appearance, attire, posture, and gestures should evoke the artist's era and temperament.`
+          : `The guide is a polished, professional museum docent in smart attire.`;
+
+      const voiceDescription = characterSheet.voice
+        ? `VOICE (must remain consistent across ALL scenes): ${characterSheet.voice}`
+        : '';
+
       // Step 3: Generate video prompts for each scene + policy review
       setProgressStep('Step 3: Crafting visual prompts...');
       addDebug('Step 3: Generating visual prompts + policy review for each scene...');
       const t2 = performance.now();
-      const guideVisualDescription = narrationMode === 'artist'
-        ? `The guide's appearance, attire, posture, and gestures should evoke the artist's era and temperament — as though the artist's spirit inhabits them. Their body language reflects the emotional intensity of the artwork. They are deeply connected to the piece, sometimes reaching toward it, sometimes lost in thought. Their clothing and style feel authentically rooted in the artwork's time period and cultural context.`
-        : `The guide is a polished, professional museum docent in smart attire. Their gestures are measured and deliberate, occasionally pointing to details in the artwork. They carry an air of scholarly authority with warmth.`;
 
       const promptResults = await Promise.all(
-        scenes.map(async (scene) => {
+        scenes.map(async (scene, sceneIndex) => {
           const promptRes = await ai.models.generateContent({
             model: textModel,
-            contents: `Convert this scene description into a video generation prompt. The video is 8 seconds long.
+            contents: `Convert this scene description into a video generation prompt. The video is 8 seconds long. This is scene ${sceneIndex + 1} of 4 in a continuous documentary — visual consistency is critical.
 
-Scene: ${scene.visual}
-Narration (the guide speaks these words): "${scene.narration}"
+MOST IMPORTANT RULES (put these FIRST in the output prompt):
+- The video begins at FULL BRIGHTNESS from the very first frame. NO fade-in.
+- The video maintains FULL BRIGHTNESS through the very last frame. NO fade-out.
+- There are absolutely NO fades, NO transitions, NO dissolves, NO black frames at any point.
+- STATIC camera — absolutely NO camera movement, NO zooms, NO pans, NO angle changes.
 
-GUIDE APPEARANCE AND DEMEANOR:
-${guideVisualDescription}
-
-STRICT RULES for the prompt:
-- The artwork from the reference image MUST be visible and centered in frame for the ENTIRE clip
-- STATIC camera — absolutely NO camera movement, NO zooms, NO pans, NO angle changes
-- NO fades, NO transitions, NO dissolves, NO cuts
-- Single continuous shot, fixed frame
-- The guide stands beside the artwork, gesturing and speaking
+FIXED COMPOSITION (same for every scene):
+- The artwork from the reference image is centered in frame, taking up roughly 40-50% of the image
+- The guide moves naturally around the artwork — standing to either side, stepping forward, gesturing toward details, or walking slowly past. They should NOT stand frozen in one spot blocking the artwork.
+- The guide may briefly pass in front of the artwork, but spends most of the clip to the side so the artwork remains clearly visible
+- Fixed medium-wide shot maintained for the entire 8 seconds
 - The artwork is NEVER animated, modified, or distorted
 - The guide speaks directly to the viewer
 
+GUIDE APPEARANCE (use this EXACT description — do NOT vary across scenes):
+${guideVisualDescription}
+
+${voiceDescription}
+
+GUIDE ACTION FOR THIS SCENE:
+${scene.visual}
+
+NARRATION (the guide speaks these exact words):
+"${scene.narration}"
+
 SAFETY RULES:
 - Do NOT include any real person's name in the prompt
-- Replace any artist names with generic descriptions (e.g. "the guide", "a figure in period-appropriate attire")
+- Replace any artist names with generic descriptions (e.g. "the guide", "a figure")
 - Do NOT request depiction of any specific real individual
 
-Return ONLY the final, policy-safe video generation prompt.`
+Return ONLY the final, policy-safe video generation prompt. Begin the prompt with the brightness/fade rules.`
           });
           return promptRes.text || '';
         })
@@ -698,7 +791,7 @@ Return ONLY the final, policy-safe video generation prompt.`
     if (!videoUrl) return;
     const a = document.createElement('a');
     a.href = videoUrl;
-    a.download = 'artisan-lens-documentary.mp4';
+    a.download = 'artlens-ai-documentary.mp4';
     a.click();
   };
 
@@ -706,7 +799,10 @@ Return ONLY the final, policy-safe video generation prompt.`
     <div className="min-h-screen bg-[#f5f5f0] text-[#2c2c2a] pb-24">
       {/* Header */}
       <header className="pt-12 pb-8 px-6 max-w-5xl mx-auto">
-        <h1 className="text-5xl font-serif text-center mb-4">Artisan Lens</h1>
+        <div className="flex items-center justify-center gap-4 mb-4">
+          <img src="/assets/artlens-ai-logo.jpg" alt="ArtLens AI" className="w-12 h-12 rounded-xl shadow-md" />
+          <h1 className="text-5xl font-serif">ArtLens AI</h1>
+        </div>
         <p className="text-center text-stone-500 font-light max-w-2xl mx-auto text-lg">
           Bring artworks to life. Upload a piece and we'll research its history to generate an immersive multi-scene video documentary.
         </p>

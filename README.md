@@ -1,10 +1,20 @@
-# Artisan Lens
+<p align="center">
+  <img src="assets/artlens-ai-logo.jpg" alt="ArtLens AI" width="160" />
+</p>
 
-**Upload any artwork. Get a cinematic video documentary in minutes.**
+<h1 align="center">ArtLens AI</h1>
 
-Artisan Lens transforms a single image of any artwork into a multi-scene video documentary — complete with AI-powered art historical research, cinematic visual narration, and seamless scene transitions. Built entirely on Google's latest generative AI models.
+<p align="center">
+  <strong>Upload any artwork. Get a cinematic video documentary in minutes.</strong>
+</p>
 
-> Built for the Google Gemini 3.1 Hackathon
+<p align="center">
+  ArtLens AI transforms a single image of any artwork into a multi-scene video documentary — complete with AI-powered art historical research, cinematic visual narration, and seamless scene transitions. Built entirely on Google's latest generative AI models.
+</p>
+
+<p align="center">
+  <em>Built for the Google Gemini 3.1 Hackathon</em>
+</p>
 
 ---
 
@@ -57,8 +67,8 @@ Artisan Lens transforms a single image of any artwork into a multi-scene video d
 
 ```bash
 # Clone the repo
-git clone https://github.com/your-username/artisan-lens.git
-cd artisan-lens
+git clone https://github.com/your-username/artlens-ai.git
+cd artlens-ai
 
 # Install dependencies
 npm install
@@ -85,7 +95,9 @@ Open [http://localhost:3000](http://localhost:3000) and upload an artwork image 
 ## Project Structure
 
 ```
-artisan-lens/
+artlens-ai/
+├── assets/
+│   └── artlens-ai-logo.jpg  # Logo
 ├── src/
 │   ├── App.tsx        # Complete frontend — UI, pipeline, state management
 │   ├── server.ts      # Express stitch server (ffmpeg concat)

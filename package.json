@@ -1,5 +1,5 @@
 {
-  "name": "artisan-lens",
+  "name": "artlens-ai",
   "private": true,
   "version": "1.0.0",
   "description": "AI-powered video documentary generator for artworks — built with Google Gemini 3 + Veo 3.1",

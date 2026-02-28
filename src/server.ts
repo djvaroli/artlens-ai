@@ -62,5 +62,5 @@ app.post('/api/stitch', (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`[Server] Artisan Lens stitch server running on http://localhost:${PORT}`);
+  console.log(`[Server] ArtLens AI stitch server running on http://localhost:${PORT}`);
 });
