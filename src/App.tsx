@@ -714,17 +714,19 @@ Each scene's narration should be speakable in ~8 seconds (roughly 20-25 words). 
         const characterSheetPrompt = narrationMode === 'artist'
           ? `You are creating a detailed character sheet for a museum guide who will appear in a video documentary about "${artworkTitle}" by ${artworkArtist}.
 
-The guide must physically resemble the original artist as they looked during the period when this artwork was created. Based on your knowledge of the artist:
+The guide should be an ORIGINAL fictional character whose style and aesthetic are inspired by the era, culture, and artistic movement of this artwork — NOT a likeness of the actual artist. Think of someone who might have been a fellow artist, patron, or intellectual contemporary of the period.
 
-Describe the guide's appearance in specific, concrete detail:
-1. PHYSICAL: Age (approximate), height/build, skin tone, facial features, facial hair, hairstyle and hair color
-2. CLOTHING: Exact outfit that matches what the artist was known to wear or that evokes their era and personal style
-3. DEMEANOR: Characteristic posture, how they hold themselves, typical gestures, energy level
+Based on the artwork's time period, cultural context, and artistic movement, design a unique guide:
+
+1. PHYSICAL: Age (approximate), height/build, skin tone, facial features, facial hair, hairstyle and hair color. Create a DISTINCTIVE original appearance — do NOT base this on the actual artist's physical features.
+2. CLOTHING: Period-appropriate attire that evokes the era and artistic milieu, but is NOT a copy of the artist's known wardrobe. Be creative.
+3. DEMEANOR: Characteristic posture, how they hold themselves, typical gestures, energy level — reflecting someone passionate about art of this period
 4. VOICE: Pitch (high/low), pace (fast/slow/measured), accent or speech pattern, emotional quality, vocal texture (gravelly, smooth, warm, sharp, etc.)
 
 CRITICAL RULES:
-- Do NOT use the artist's real name anywhere in the description
-- Describe only physical characteristics — never say "looks like [name]" or "resembles [name]"
+- Do NOT use any real person's name anywhere in the description
+- Do NOT base the guide's physical appearance on the actual artist — create an original character
+- Never say "looks like [name]" or "resembles [name]" or "inspired by [name]'s appearance"
 - Be extremely specific: not "dark hair" but "close-cropped black hair with a slight fade on the sides"
 - The description must work as a standalone character reference with no external knowledge needed
 
@@ -842,6 +844,21 @@ Return ONLY the final, policy-safe video generation prompt. Begin the prompt wit
 
         await saveMeta({ promptsArray: promptResults, prompts: promptResults.map((p, i) => `--- Scene ${i + 1} ---\n${p}`).join('\n\n') });
       }
+
+      // Scrub real names from Veo prompts to avoid safety filter rejections.
+      // First replace the full name, then individual name parts (>3 chars to skip particles like "da", "de", "van").
+      const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const fullNameRegex = new RegExp(escapeRegex(artworkArtist), 'gi');
+      const nameParts = artworkArtist.split(/\s+/).filter(n => n.length > 3);
+      promptResults = promptResults.map(prompt => {
+        let scrubbed = prompt.replace(fullNameRegex, 'the artist');
+        for (const part of nameParts) {
+          scrubbed = scrubbed.replace(new RegExp(`\\b${escapeRegex(part)}\\b`, 'gi'), 'the artist');
+        }
+        return scrubbed;
+      });
+      addDebug(`Step 3: Name scrub applied — replaced "${artworkArtist}" + ${nameParts.length} name parts across ${promptResults.length} prompts`);
+
       setStepPrompts(promptResults.map((p, i) => `--- Scene ${i + 1} ---\n${p}`).join('\n\n'));
 
       // ============ STEP 4: Video Clips (with per-clip caching) ============
