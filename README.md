@@ -16,6 +16,9 @@
   <em>Built for the Google Gemini 3.1 Hackathon</em>
 </p>
 
+<p align="center">
+  <em> WON 3rd PLACE at the Google DeepMind NYC Hackathon</em>
+</p>
 ---
 
 ## How It Works
