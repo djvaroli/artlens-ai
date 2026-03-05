@@ -9,11 +9,7 @@
 </p>
 
 <p align="center">
-  3rd Place at the Gemini 3.1 NYC Hackathon
-</p>
-
-<p align="center">
-  <em> WON 3rd PLACE at the Google DeepMind NYC Hackathon</em>
+  3rd Place at the Google DeepMind NYC Hackathon
 </p>
 ---
 
