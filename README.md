@@ -12,6 +12,13 @@
   🏆 3rd Place at the Google DeepMind NYC Hackathon 🏆
 </p>
 
+Team members: 
+
+Daniel - https://github.com/djvaroli/
+
+Mike - https://github.com/mikeeekoch-cmd/
+
+
 ## Demo
 
 Here's a generated documentary for Salvador Dalí's *The Persistence of Memory*:
