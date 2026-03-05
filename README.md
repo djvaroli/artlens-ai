@@ -9,17 +9,14 @@
 </p>
 
 <p align="center">
-  3rd Place at the Google DeepMind NYC Hackathon
+  🏆 3rd Place at the Google DeepMind NYC Hackathon 🏆
 </p>
----
 
 ## Demo
 
 Here's a generated documentary for Salvador Dalí's *The Persistence of Memory*:
 
-https://github.com/user-attachments/assets/demo-persistence-of-memory.mp4
-
-> The demo video is also available at [assets/demo-persistence-of-memory.mp4](assets/demo-persistence-of-memory.mp4).
+https://github.com/user-attachments/assets/e27aa07f-48b9-49a8-9397-d35958127fd6
 
 ## What It Does
 
